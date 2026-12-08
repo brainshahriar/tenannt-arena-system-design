@@ -4,6 +4,7 @@ import express from 'express';
 import { pool } from './db.js';
 import { healthRouter } from './routes/health.js';
 import { productsRouter } from './routes/products.js';
+import { ordersRouter } from './routes/orders.js';
 
 const PORT = Number(process.env.PORT ?? 3100);
 const app = express();
@@ -21,6 +22,7 @@ app.use((req, res, next) => {
 
 app.use(healthRouter);
 app.use(productsRouter);
+app.use(ordersRouter);
 
 // Unknown routes get JSON too, not Express's HTML page.
 app.use((req, res) => {
