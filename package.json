@@ -2,9 +2,9 @@
   "name": "tenant-arena",
   "version": "1.0.0",
   "description": "Practice backend: many online stores sharing one platform",
-  "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "db:migrate": "node db/migrate.js",
+    "db:seed": "node db/seed.js"
   },
   "keywords": [],
   "author": "",
