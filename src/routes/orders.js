@@ -98,7 +98,28 @@ ordersRouter.post('/stores/:slug/orders', async (req, res) => {
       [orderId, product.store_id, product.id, item.qty, product.price_cents],
     );
 
-    // 3. Touch the hot inventory row LAST. Every buyer in a flash sale wants this same
+    // 3. Record the "OrderPlaced" event in the outbox, in THIS transaction.
+    //    The order and its event are saved together or not at all: no order without
+    //    an event, no event for an order that was rolled back (e.g. sold out).
+    //    This handler never publishes to Redis itself. Writing to Postgres and Redis
+    //    can't be atomic (the dual-write problem): a crash between the two would leave
+    //    an order whose event was never sent. src/outbox-publisher.js moves outbox rows
+    //    to Redis afterwards. Replays (2a above) return before this, so they add no event.
+    await client.query(
+      `insert into outbox (store_id, aggregate_id, type, payload)
+       values ($1, $2, 'OrderPlaced', $3)`,
+      [
+        product.store_id,
+        orderId,
+        {
+          orderId,
+          storeSlug: req.params.slug,
+          items: [{ sku: item.sku, qty: item.qty, unitPriceCents: product.price_cents }],
+        },
+      ],
+    );
+
+    // 4. Touch the hot inventory row LAST. Every buyer in a flash sale wants this same
     //    row, and once we lock it, everyone else waits until we COMMIT. Doing it last
     //    means the lock is held only from this UPDATE until the COMMIT right after it,
     //    not while we also insert the order.

@@ -17,14 +17,20 @@ try {
   const productId = await flashProductId(client);
 
   await client.query('begin');
-  // Delete FLASH-1's order lines, then the orders those lines belonged to.
-  const { rowCount: ordersDeleted } = await client.query(
+  // Delete FLASH-1's order lines, the orders those lines belonged to, and those
+  // orders' outbox events (so an old event can't be published after its order is gone).
+  const { rows: deleted } = await client.query(
     `with items as (
        delete from order_items where product_id = $1 returning order_id
+     ),
+     events as (
+       delete from outbox where aggregate_id in (select order_id from items)
      )
-     delete from orders where id in (select order_id from items)`,
+     delete from orders where id in (select order_id from items)
+     returning id`,
     [productId],
   );
+  const ordersDeleted = deleted.length;
   await client.query(
     'update inventory set available = $1, version = 0 where product_id = $2',
     [stock, productId],
