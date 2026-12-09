@@ -4,7 +4,9 @@
   "description": "Practice backend: many online stores sharing one platform",
   "scripts": {
     "db:migrate": "node db/migrate.js",
-    "db:seed": "node db/seed.js"
+    "db:seed": "node db/seed.js",
+    "reset": "node scripts/reset.js",
+    "check": "node scripts/check.js"
   },
   "keywords": [],
   "author": "",

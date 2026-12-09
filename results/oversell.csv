@@ -1,0 +1,2 @@
+recorded_at,experiment,variant,total_requests,requests_per_sec,avg_ms,p95_ms,p99_ms,error_pct,start_stock,stock_left,orders,units_sold,oversold,lost_updates
+2026-12-09T12:23:41.041Z,oversell,broken,59297,986.75,29,63,144,0,100,0,2650,2650,2550,2550
