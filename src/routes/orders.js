@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
+import { reserve } from '../inventory/index.js';
 
 export const ordersRouter = Router();
 
@@ -12,11 +13,6 @@ function parseItem(body) {
   return { sku, qty };
 }
 
-// INTENTIONALLY BROKEN - lost update race, fixed in Step 6
-//
-// Read stock -> decide in JavaScript -> write the computed number back.
-// No transaction, no locking. Two buyers who both read "5" both write "4":
-// two orders are recorded but stock only drops by one (a lost update).
 ordersRouter.post('/stores/:slug/orders', async (req, res) => {
   const item = parseItem(req.body);
   if (!item) {
@@ -25,7 +21,7 @@ ordersRouter.post('/stores/:slug/orders', async (req, res) => {
     });
   }
 
-  // 1. Look up the product by (store slug, sku).
+  // Look up the product before opening the transaction, to keep the transaction short.
   const { rows: found } = await pool.query(
     `select p.id, p.store_id, p.price_cents
        from products p
@@ -38,40 +34,43 @@ ordersRouter.post('/stores/:slug/orders', async (req, res) => {
   }
   const product = found[0];
 
-  // 2. Read the current stock.
-  const { rows: stock } = await pool.query(
-    'select available from inventory where product_id = $1',
-    [product.id],
-  );
-  const available = stock[0].available;
+  // One transaction, on one connection: the order and the stock change commit together,
+  // or neither does.
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
 
-  // 3. Not enough left?
-  if (available < item.qty) {
-    return res.status(409).json({ error: 'sold_out' });
+    // 1. Write the order and its line first. These rows are new, so no other buyer
+    //    is waiting on them.
+    const { rows: order } = await client.query(
+      `insert into orders (store_id, status, total_cents)
+       values ($1, 'confirmed', $2)
+       returning id`,
+      [product.store_id, product.price_cents * item.qty],
+    );
+    await client.query(
+      `insert into order_items (order_id, store_id, product_id, qty, unit_price_cents)
+       values ($1, $2, $3, $4, $5)`,
+      [order[0].id, product.store_id, product.id, item.qty, product.price_cents],
+    );
+
+    // 2. Touch the hot inventory row LAST. Every buyer in a flash sale wants this same
+    //    row, and once we lock it, everyone else waits until we COMMIT. Doing it last
+    //    means the lock is held only from this UPDATE until the COMMIT right after it,
+    //    not while we also insert the order.
+    const result = await reserve(client, product.id, item.qty);
+
+    if (!result.ok) {
+      await client.query('rollback'); // the order rows above disappear too
+      return res.status(409).json({ error: result.reason ?? 'sold_out' });
+    }
+
+    await client.query('commit');
+    res.status(201).json({ orderId: order[0].id, remaining: result.remaining });
+  } catch (err) {
+    await client.query('rollback').catch(() => {});
+    throw err; // to the error-handling middleware
+  } finally {
+    client.release();
   }
-
-  // 4. Compute the new stock IN JAVASCRIPT (the value read in step 2 may already be stale).
-  const newAvailable = available - item.qty;
-
-  // 5. Write the computed number back, overwriting whatever is there now.
-  await pool.query(
-    'update inventory set available = $1 where product_id = $2',
-    [newAvailable, product.id],
-  );
-
-  // 6. Record the order and its line item.
-  const { rows: order } = await pool.query(
-    `insert into orders (store_id, status, total_cents)
-     values ($1, 'confirmed', $2)
-     returning id`,
-    [product.store_id, product.price_cents * item.qty],
-  );
-  await pool.query(
-    `insert into order_items (order_id, store_id, product_id, qty, unit_price_cents)
-     values ($1, $2, $3, $4, $5)`,
-    [order[0].id, product.store_id, product.id, item.qty, product.price_cents],
-  );
-
-  // 7. Done.
-  res.status(201).json({ orderId: order[0].id });
 });

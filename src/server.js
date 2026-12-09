@@ -5,6 +5,8 @@ import { pool } from './db.js';
 import { healthRouter } from './routes/health.js';
 import { productsRouter } from './routes/products.js';
 import { ordersRouter } from './routes/orders.js';
+import { debugRouter } from './routes/debug.js';
+import { strategy } from './inventory/index.js';
 
 const PORT = Number(process.env.PORT ?? 3100);
 const app = express();
@@ -23,6 +25,7 @@ app.use((req, res, next) => {
 app.use(healthRouter);
 app.use(productsRouter);
 app.use(ordersRouter);
+app.use(debugRouter);
 
 // Unknown routes get JSON too, not Express's HTML page.
 app.use((req, res) => {
@@ -37,7 +40,7 @@ app.use((err, req, res, next) => {
 });
 
 const server = app.listen(PORT, () => {
-  console.log(`api listening on port ${PORT} (pid ${process.pid})`);
+  console.log(`api listening on port ${PORT} (pid ${process.pid}), inventory strategy: ${strategy}`);
 });
 
 // proc.sh stop sends SIGTERM: finish in-flight requests, then close the pool.

@@ -1,0 +1,4 @@
+recorded_at,experiment,variant,total_requests,requests_per_sec,avg_ms,p95_ms,p99_ms,error_pct,start_stock,stock_left,orders,units_sold,oversold,lost_updates,strategy,optimistic_retries,optimistic_gave_up
+2026-12-09T15:08:35.212Z,strategies,permistic,54797,913,52,123,195,0,100,0,100,100,0,0,pessimistic,0,0
+2026-12-09T15:15:19.209Z,strategies,atomic,51500,856,44,86,141,0,100,0,100,100,0,0,atomic,0,0
+2026-12-09T15:24:52.715Z,strategies,optimistic,52744,876,40,73,116,0,100,0,100,100,0,0,optimistic,144,0
