@@ -43,6 +43,44 @@
           }
         }
       ]
+    },
+    {
+      "name": "02 Duplicates",
+      "description": "Every request carries the SAME Idempotency-Key ({{dupKey}}), like a buyer double-tapping Pay or an app retrying. Expect exactly one order. Run npm run reset before, node scripts/check.js --key=<dupKey> after.",
+      "item": [
+        {
+          "name": "Checkout with fixed key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 created or 200 replay\", () =>",
+                  "  pm.expect([200, 201]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{dupKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"items\":[{\"sku\":\"{{flashSku}}\",\"qty\":1}]}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/stores/{{flashStore}}/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["stores", "{{flashStore}}", "orders"]
+            }
+          }
+        }
+      ]
     }
   ]
 }

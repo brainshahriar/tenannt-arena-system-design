@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { reserve } from '../inventory/index.js';
@@ -14,6 +15,15 @@ function parseItem(body) {
 }
 
 ordersRouter.post('/stores/:slug/orders', async (req, res) => {
+  // The client generates one key per purchase and sends the SAME key on every retry.
+  const idempotencyKey = req.get('Idempotency-Key')?.trim();
+  if (!idempotencyKey) {
+    return res.status(400).json({ error: 'idempotency_key_required' });
+  }
+  if (idempotencyKey.length > 255) {
+    return res.status(400).json({ error: 'idempotency_key_too_long' });
+  }
+
   const item = parseItem(req.body);
   if (!item) {
     return res.status(400).json({
@@ -34,39 +44,75 @@ ordersRouter.post('/stores/:slug/orders', async (req, res) => {
   }
   const product = found[0];
 
+  // The order id is generated here, so the response body is known before the insert
+  // and is saved by the INSERT itself. No extra UPDATE is needed after the stock is
+  // reserved, so the hot-row lock is held no longer than in Step 6.
+  const orderId = randomUUID();
+  const responseBody = { orderId };
+
   // One transaction, on one connection: the order and the stock change commit together,
   // or neither does.
   const client = await pool.connect();
   try {
     await client.query('begin');
 
-    // 1. Write the order and its line first. These rows are new, so no other buyer
-    //    is waiting on them.
-    const { rows: order } = await client.query(
-      `insert into orders (store_id, status, total_cents)
-       values ($1, 'confirmed', $2)
+    // 1. Claim the idempotency key by inserting the order.
+    //
+    //    There is deliberately NO "SELECT ... WHERE idempotency_key = $1" first.
+    //    SELECT-then-INSERT is itself a race: two requests with the same key can both
+    //    see "not found" and both insert, making a duplicate order. The unique index
+    //    orders_store_idempotency is what makes this safe: the database lets only
+    //    one row per (store_id, idempotency_key) exist, no matter the timing.
+    //
+    //    If a concurrent request with the same key has already inserted but not yet
+    //    committed, this INSERT WAITS on the unique index until that transaction ends:
+    //      - it commits     -> conflict, DO NOTHING, zero rows: we replay its response
+    //      - it rolls back  -> (e.g. sold out) the key is free again, our insert succeeds
+    const { rows: inserted } = await client.query(
+      `insert into orders (id, store_id, idempotency_key, status, total_cents, response_body)
+       values ($1, $2, $3, 'confirmed', $4, $5)
+       on conflict (store_id, idempotency_key) do nothing
        returning id`,
-      [product.store_id, product.price_cents * item.qty],
+      [orderId, product.store_id, idempotencyKey, product.price_cents * item.qty, responseBody],
     );
+
+    if (inserted.length === 0) {
+      // 2a. This key already produced an order: return exactly what that request got.
+      await client.query('rollback');
+      const { rows: existing } = await client.query(
+        'select response_body from orders where store_id = $1 and idempotency_key = $2',
+        [product.store_id, idempotencyKey],
+      );
+      if (existing.length === 0) {
+        // Only possible if the order was deleted in between (e.g. npm run reset).
+        return res.status(409).json({ error: 'idempotency_conflict_retry' });
+      }
+      res.set('Idempotent-Replay', 'true');
+      return res.status(200).json(existing[0].response_body);
+    }
+
+    // 2b. First time we see this key: add the order line.
     await client.query(
       `insert into order_items (order_id, store_id, product_id, qty, unit_price_cents)
        values ($1, $2, $3, $4, $5)`,
-      [order[0].id, product.store_id, product.id, item.qty, product.price_cents],
+      [orderId, product.store_id, product.id, item.qty, product.price_cents],
     );
 
-    // 2. Touch the hot inventory row LAST. Every buyer in a flash sale wants this same
+    // 3. Touch the hot inventory row LAST. Every buyer in a flash sale wants this same
     //    row, and once we lock it, everyone else waits until we COMMIT. Doing it last
     //    means the lock is held only from this UPDATE until the COMMIT right after it,
     //    not while we also insert the order.
     const result = await reserve(client, product.id, item.qty);
 
     if (!result.ok) {
-      await client.query('rollback'); // the order rows above disappear too
+      // Sold out is NOT stored: the rollback removes the order and frees the key,
+      // so a retry with the same key checks the stock again.
+      await client.query('rollback');
       return res.status(409).json({ error: result.reason ?? 'sold_out' });
     }
 
     await client.query('commit');
-    res.status(201).json({ orderId: order[0].id, remaining: result.remaining });
+    res.status(201).json(responseBody);
   } catch (err) {
     await client.query('rollback').catch(() => {});
     throw err; // to the error-handling middleware
