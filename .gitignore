@@ -3,3 +3,4 @@ node_modules/
 logs/
 .pids/
 results/.last-reset
+results/.chaos-start

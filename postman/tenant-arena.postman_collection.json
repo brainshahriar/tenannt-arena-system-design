@@ -81,6 +81,57 @@
           }
         }
       ]
+    },
+    {
+      "name": "03 Durability",
+      "description": "Orders spread over store-0002..store-0500 and SKU-01..SKU-20, so nothing sells out. Start bash scripts/chaos.sh the moment the run starts; afterwards run node scripts/check-durability.js.",
+      "item": [
+        {
+          "name": "Checkout random store and SKU",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Spread load over many stores and products: store-0002 .. store-0500, SKU-01 .. SKU-20.",
+                  "const store = 2 + Math.floor(Math.random() * 499);",
+                  "const sku = 1 + Math.floor(Math.random() * 20);",
+                  "pm.variables.set('randomStore', 'store-' + String(store).padStart(4, '0'));",
+                  "pm.variables.set('randomSku', 'SKU-' + String(sku).padStart(2, '0'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 created\", () =>",
+                  "  pm.expect(pm.response.code).to.equal(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"items\":[{\"sku\":\"{{randomSku}}\",\"qty\":1}]}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/stores/{{randomStore}}/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["stores", "{{randomStore}}", "orders"]
+            }
+          }
+        }
+      ]
     }
   ]
 }

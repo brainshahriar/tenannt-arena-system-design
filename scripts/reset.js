@@ -18,13 +18,16 @@ try {
 
   await client.query('begin');
   // Delete FLASH-1's order lines, the orders those lines belonged to, and those
-  // orders' outbox events (so an old event can't be published after its order is gone).
+  // orders' outbox events and processed_events rows (so nothing refers to a deleted order).
   const { rows: deleted } = await client.query(
     `with items as (
        delete from order_items where product_id = $1 returning order_id
      ),
      events as (
        delete from outbox where aggregate_id in (select order_id from items)
+     ),
+     processed as (
+       delete from processed_events where order_id in (select order_id from items)
      )
      delete from orders where id in (select order_id from items)
      returning id`,
